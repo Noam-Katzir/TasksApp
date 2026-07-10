@@ -1,0 +1,18 @@
+# Local-only Claude Code files — keep out of this public repo
+CLAUDE.md
+.claude/
+MEMORY.md
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# App data / build artifacts
+*.db
+build/
+dist/
+*.spec
