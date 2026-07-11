@@ -67,6 +67,58 @@ def open_detail(shell, task: Task) -> None:
         label="Important", value=state["important"], active_color=theme.WARNING,
     )
 
+    # ---- recurrence (repeat every N days/weeks/months/years) -------------------
+    cur_freq = task.recurrence.freq if task.recurrence else "none"
+    cur_interval = task.recurrence.interval if task.recurrence else 1
+
+    interval_field = ft.TextField(
+        value=str(cur_interval), label="Every", width=90,
+        border_radius=theme.RADIUS_SM, visible=cur_freq != "none",
+    )
+    unit_label = ft.Text(
+        "", size=13, color=ft.Colors.ON_SURFACE_VARIANT, visible=cur_freq != "none")
+
+    def _unit_text() -> str:
+        try:
+            n = max(1, int(interval_field.value or 1))
+        except ValueError:
+            n = 1
+        base = {"daily": "day", "weekly": "week", "monthly": "month", "yearly": "year"}.get(
+            freq_dd.value, "day")
+        return base + ("s" if n != 1 else "")
+
+    def on_freq_change(e=None):
+        repeating = freq_dd.value != "none"
+        interval_field.visible = repeating
+        unit_label.visible = repeating
+        if repeating:
+            unit_label.value = _unit_text()
+        page.update()
+
+    freq_dd = ft.Dropdown(
+        label="Repeat", value=cur_freq, border_radius=theme.RADIUS_SM, expand=True,
+        options=[
+            ft.DropdownOption(key="none", text="Does not repeat"),
+            ft.DropdownOption(key="daily", text="Daily"),
+            ft.DropdownOption(key="weekly", text="Weekly"),
+            ft.DropdownOption(key="monthly", text="Monthly"),
+            ft.DropdownOption(key="yearly", text="Yearly"),
+        ],
+        on_select=on_freq_change,
+    )
+    interval_field.on_change = lambda e: (unit_label.__setattr__("value", _unit_text()),
+                                          page.update())
+    unit_label.value = _unit_text() if cur_freq != "none" else ""
+
+    recurrence_section = ft.Column(
+        [
+            freq_dd,
+            ft.Row([interval_field, unit_label], spacing=8,
+                   vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        ],
+        spacing=8, tight=True,
+    )
+
     # ---- list membership (a task can live in several lists at once) -------------
     today = shell.repo.get_list_by_slug("today")
     membership_lists = [today] + shell.repo.get_user_lists()
@@ -114,6 +166,12 @@ def open_detail(shell, task: Task) -> None:
             is_important=important_switch.value,
         )
         shell.repo.set_task_lists(task.id, list(selected_ids))
+        freq = freq_dd.value if freq_dd.value != "none" else None
+        try:
+            interval = max(1, int(interval_field.value or 1))
+        except ValueError:
+            interval = 1
+        shell.repo.set_recurrence(task.id, freq, interval)
         page.pop_dialog()
         shell.refresh()
 
@@ -133,6 +191,7 @@ def open_detail(shell, task: Task) -> None:
                     notes_field,
                     ft.Row([due_btn, clear_due], spacing=4,
                            vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                    recurrence_section,
                     important_switch,
                     ft.Divider(height=1),
                     membership_section,
