@@ -38,7 +38,7 @@ def build_task_row(shell, task: Task) -> ft.Control:
         style=ft.ButtonStyle(padding=ft.Padding.all(4)),
     )
 
-    # meta chips (due date, recurrence)
+    # meta chips (due date, recurrence, and — in smart views — the source list)
     meta: list[ft.Control] = []
     if task.due_date is not None:
         overdue = (not completed) and task.due_date < date.today()
@@ -46,6 +46,14 @@ def build_task_row(shell, task: Task) -> ft.Control:
         meta.append(_chip("EVENT_ROUNDED", C.format_due_date(task.due_date), col))
     if task.recurrence is not None:
         meta.append(_chip("REPEAT_ROUNDED", task.recurrence.label(), theme.ACCENT))
+    # In a smart list (Today/Important/…), show which user list(s) the task belongs to,
+    # making the "one task, many lists" connection visible.
+    if shell.selected is not None and shell.selected.is_smart:
+        for lid in (task.list_ids or []):
+            src = shell.repo.get_list(lid)
+            if src is not None and not src.is_smart:
+                icon_name = "FOLDER_ROUNDED" if src.is_project else "LIST_ALT_ROUNDED"
+                meta.append(_chip(icon_name, src.name, src.color or ft.Colors.ON_SURFACE_VARIANT))
 
     title_col = ft.Column(
         [

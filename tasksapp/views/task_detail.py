@@ -67,6 +67,38 @@ def open_detail(shell, task: Task) -> None:
         label="Important", value=state["important"], active_color=theme.WARNING,
     )
 
+    # ---- list membership (a task can live in several lists at once) -------------
+    today = shell.repo.get_list_by_slug("today")
+    membership_lists = [today] + shell.repo.get_user_lists()
+    selected_ids: set[int] = set(task.list_ids or [])
+
+    def make_chip(lst):
+        def on_select(e):
+            if e.control.selected:
+                selected_ids.add(lst.id)
+            else:
+                selected_ids.discard(lst.id)
+        return ft.Chip(
+            label=ft.Text(lst.name, size=13),
+            leading=ft.Icon(
+                theme.icon(lst.icon, "FOLDER_ROUNDED" if lst.is_project else "LIST_ALT_ROUNDED"),
+                color=lst.color, size=16),
+            selected=lst.id in selected_ids,
+            show_checkmark=True,
+            selected_color=ft.Colors.with_opacity(0.18, theme.PRIMARY),
+            on_select=on_select,
+        )
+
+    membership_section = ft.Column(
+        [
+            ft.Text("In lists", size=12, weight=ft.FontWeight.BOLD,
+                    color=ft.Colors.ON_SURFACE_VARIANT),
+            ft.Row([make_chip(l) for l in membership_lists],
+                   wrap=True, spacing=6, run_spacing=6),
+        ],
+        spacing=8, tight=True,
+    )
+
     def save(e=None):
         title = (title_field.value or "").strip()
         if not title:
@@ -81,6 +113,7 @@ def open_detail(shell, task: Task) -> None:
             clear_due=state["due"] is None,
             is_important=important_switch.value,
         )
+        shell.repo.set_task_lists(task.id, list(selected_ids))
         page.pop_dialog()
         shell.refresh()
 
@@ -101,6 +134,8 @@ def open_detail(shell, task: Task) -> None:
                     ft.Row([due_btn, clear_due], spacing=4,
                            vertical_alignment=ft.CrossAxisAlignment.CENTER),
                     important_switch,
+                    ft.Divider(height=1),
+                    membership_section,
                 ],
                 spacing=14, tight=True,
             ),
