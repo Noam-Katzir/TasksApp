@@ -1,11 +1,32 @@
 """Small reusable UI building blocks shared across views."""
 from __future__ import annotations
 
+from datetime import date
 from typing import Callable, Optional
 
 import flet as ft
 
 from .. import theme
+
+
+def format_due_date(d: date) -> str:
+    """Human-friendly due-date label: Today / Tomorrow / weekday / 'Jul 15'."""
+    today = date.today()
+    delta = (d - today).days
+    if delta == 0:
+        return "Today"
+    if delta == 1:
+        return "Tomorrow"
+    if delta == -1:
+        return "Yesterday"
+    if 1 < delta < 7:
+        return d.strftime("%A")
+    if -7 < delta < -1:
+        return "Last " + d.strftime("%A")
+    label = f"{d:%b} {d.day}"
+    if d.year != today.year:
+        label += f", {d.year}"
+    return label
 
 
 def section_header(text: str) -> ft.Container:

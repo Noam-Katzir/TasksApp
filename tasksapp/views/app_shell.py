@@ -4,15 +4,18 @@ with interactive task rows and creation; Phase A renders navigation + read-only 
 """
 from __future__ import annotations
 
+from datetime import date
 from itertools import cycle
 from typing import Optional
 
 import flet as ft
 
 from .. import theme
-from ..models import TaskList
+from ..models import Task, TaskList
 from ..repository import Repository
 from . import components as C
+from .task_detail import open_detail
+from .task_row import build_task_row
 
 # colors cycled through when the user creates a new list/project
 _LIST_COLORS = ["#6366F1", "#8B5CF6", "#EC4899", "#F59E0B", "#10B981", "#06B6D4", "#EF4444"]
@@ -124,52 +127,88 @@ class AppShell:
                 "INBOX_ROUNDED", "No list selected", "Pick a list on the left.")
             return
 
+        active, done = self.repo.get_tasks_for_list(lst)
+
         header = ft.Row(
             [
                 ft.Icon(theme.icon(lst.icon, "LIST_ALT_ROUNDED"),
                         color=lst.color or theme.PRIMARY, size=30),
                 ft.Text(lst.name, size=28, weight=ft.FontWeight.BOLD),
+                ft.Container(expand=True),
+                ft.Text(f"{len(active)} open", size=13,
+                        color=ft.Colors.ON_SURFACE_VARIANT),
             ],
-            spacing=12,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=12,
         )
 
-        active, done = self.repo.get_tasks_for_list(lst)
         if not active and not done:
             body: ft.Control = C.empty_state(
                 "CHECK_CIRCLE_OUTLINE_ROUNDED", "All clear",
-                "No tasks here yet. Add one to get started.")
+                "No tasks here yet. Add one below to get started.")
         else:
-            # Phase A: read-only preview; Phase B replaces with interactive rows.
-            rows = [self._preview_row(t) for t in active]
+            rows = [build_task_row(self, t) for t in active]
             if done:
                 rows.append(C.section_header(f"Completed ({len(done)})"))
-                rows.extend(self._preview_row(t, dim=True) for t in done)
-            body = ft.Column(rows, spacing=4, scroll=ft.ScrollMode.AUTO, expand=True)
+                rows.extend(build_task_row(self, t) for t in done)
+            body = ft.Column(rows, spacing=0, scroll=ft.ScrollMode.AUTO, expand=True)
 
         self.content.content = ft.Column(
-            [header, ft.Container(height=8), body], expand=True, spacing=0)
-
-    def _preview_row(self, task, dim: bool = False) -> ft.Control:
-        color = ft.Colors.ON_SURFACE_VARIANT if dim else ft.Colors.ON_SURFACE
-        return ft.Container(
-            content=ft.Row(
-                [
-                    ft.Icon(
-                        ft.Icons.CHECK_CIRCLE_ROUNDED if task.is_completed
-                        else ft.Icons.RADIO_BUTTON_UNCHECKED_ROUNDED,
-                        color=theme.SUCCESS if task.is_completed else ft.Colors.OUTLINE,
-                        size=22,
-                    ),
-                    ft.Text(task.title, size=15, color=color, expand=True),
-                ],
-                spacing=12,
-            ),
-            padding=ft.Padding.symmetric(horizontal=10, vertical=11),
-            margin=ft.Margin.only(bottom=2),
-            bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
-            border_radius=ft.BorderRadius.all(theme.RADIUS_SM),
+            [header, ft.Container(height=12), self._add_task_box(), ft.Container(height=12), body],
+            expand=True, spacing=0,
         )
+
+    def _add_task_box(self) -> ft.Control:
+        field = ft.TextField(
+            hint_text="Add a task…",
+            border_radius=theme.RADIUS,
+            filled=True,
+            prefix_icon=ft.Icons.ADD_ROUNDED,
+            on_submit=lambda e: self._submit_new_task(field),
+        )
+        self._add_field = field
+        return field
+
+    def _submit_new_task(self, field: ft.TextField) -> None:
+        title = (field.value or "").strip()
+        if not title:
+            return
+        self.add_task(title)
+        # refresh() rebuilds the content (and the field); focus the fresh one.
+        if getattr(self, "_add_field", None) is not None:
+            self._add_field.focus()
+            self.page.update()
+
+    # ---- task mutations (single place all rows call into) ----------------------
+    def add_task(self, title: str) -> None:
+        lst = self.selected
+        if lst is None:
+            return
+        kwargs: dict = {}
+        list_id: Optional[int] = None
+        if lst.kind == "smart":
+            if lst.slug in ("today", "planned"):
+                kwargs["due_date"] = date.today()
+            elif lst.slug == "important":
+                kwargs["is_important"] = True
+        else:
+            list_id = lst.id
+        self.repo.create_task(title, list_id, **kwargs)
+        self.refresh()
+
+    def toggle_complete(self, task: Task) -> None:
+        if task.is_completed:
+            self.repo.uncomplete_task(task.id)
+        else:
+            self.repo.complete_task(task.id)
+        self.refresh()
+
+    def toggle_important(self, task: Task) -> None:
+        self.repo.toggle_important(task.id)
+        self.refresh()
+
+    def open_detail(self, task: Task) -> None:
+        open_detail(self, task)
 
     # ---- dialogs ---------------------------------------------------------------
     def _prompt_new_list(self, kind: str) -> None:
