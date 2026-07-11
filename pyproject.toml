@@ -1,0 +1,17 @@
+[project]
+name = "tasksapp"
+version = "0.1.0"
+description = "A cross-platform task manager (Windows + Android) built with Flet."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "flet==0.85.3",
+    "python-dateutil>=2.9",
+]
+
+# Metadata for `flet build` (Android/desktop packaging).
+[tool.flet]
+org = "com.noamkatzir"
+product = "TasksApp"
+company = "Noam Katzir"
+copyright = "Copyright (c) 2026 Noam Katzir"
