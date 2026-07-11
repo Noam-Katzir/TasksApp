@@ -22,46 +22,52 @@ _LIST_COLORS = ["#6366F1", "#8B5CF6", "#EC4899", "#F59E0B", "#10B981", "#06B6D4"
 
 
 class AppShell:
+    NARROW_BP = 760  # below this width we switch to the single-pane phone layout
+
     def __init__(self, page: ft.Page, repo: Repository):
         self.page = page
         self.repo = repo
         self._color_cycle = cycle(_LIST_COLORS)
         self.selected: Optional[TaskList] = repo.get_list_by_slug("today")
 
+        self.mobile_pane = "tasks"   # 'lists' | 'tasks' — which pane shows on a phone
+        self._narrow = False
+        self.root = ft.Container(expand=True)
         self.sidebar_body = ft.Column(spacing=0, scroll=ft.ScrollMode.AUTO, expand=True)
         self.content = ft.Container(expand=True, padding=ft.Padding.all(24))
 
     # ---- layout ----------------------------------------------------------------
     def build(self) -> ft.Control:
-        sidebar = ft.Container(
-            width=290,
-            bgcolor=ft.Colors.with_opacity(0.4, ft.Colors.SURFACE_CONTAINER_HIGHEST),
-            content=ft.Column(
+        self.page.on_resize = lambda e: self.refresh()
+        self.refresh()
+        return self.root
+
+    def _sidebar_header(self) -> ft.Control:
+        return ft.Container(
+            padding=ft.Padding.only(left=18, top=16, bottom=8, right=10),
+            content=ft.Row(
                 [
-                    ft.Container(
-                        content=ft.Row(
-                            [
-                                ft.Icon(ft.Icons.TASK_ALT_ROUNDED, color=theme.PRIMARY, size=26),
-                                ft.Text("TasksApp", size=20, weight=ft.FontWeight.BOLD),
-                            ],
-                            spacing=10,
-                        ),
-                        padding=ft.Padding.only(left=18, top=18, bottom=8, right=12),
-                    ),
-                    self.sidebar_body,
-                    self._sidebar_footer(),
+                    ft.Icon(ft.Icons.TASK_ALT_ROUNDED, color=theme.PRIMARY, size=26),
+                    ft.Text("TasksApp", size=20, weight=ft.FontWeight.BOLD, expand=True),
+                    self._theme_toggle(),
                 ],
-                spacing=0,
-                expand=True,
+                spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
-        root = ft.Row(
-            [sidebar, ft.VerticalDivider(width=1), self.content],
-            spacing=0,
-            expand=True,
+
+    def _theme_toggle(self) -> ft.Control:
+        dark = self.page.theme_mode == ft.ThemeMode.DARK
+        return ft.IconButton(
+            icon=ft.Icons.LIGHT_MODE_ROUNDED if dark else ft.Icons.DARK_MODE_ROUNDED,
+            icon_size=20, tooltip="Toggle light / dark",
+            on_click=lambda e: self._toggle_theme(),
         )
+
+    def _toggle_theme(self) -> None:
+        self.page.theme_mode = (
+            ft.ThemeMode.LIGHT if self.page.theme_mode == ft.ThemeMode.DARK
+            else ft.ThemeMode.DARK)
         self.refresh()
-        return root
 
     def _sidebar_footer(self) -> ft.Control:
         return ft.Container(
@@ -83,11 +89,61 @@ class AppShell:
             ),
         )
 
-    # ---- refresh ---------------------------------------------------------------
+    def _sidebar_panel(self, width: Optional[int]) -> ft.Control:
+        """The lists panel — fixed-width on desktop, full-width as the phone 'lists' pane."""
+        return ft.Container(
+            width=width,
+            expand=width is None,
+            bgcolor=ft.Colors.with_opacity(0.4, ft.Colors.SURFACE_CONTAINER_HIGHEST),
+            content=ft.Column(
+                [self._sidebar_header(), self.sidebar_body, self._sidebar_footer()],
+                spacing=0, expand=True,
+            ),
+        )
+
+    # ---- refresh (responsive) --------------------------------------------------
     def refresh(self) -> None:
+        self._narrow = (self.page.width or 1100) < self.NARROW_BP
+        self.content.padding = ft.Padding.all(16 if self._narrow else 24)
         self._rebuild_sidebar()
         self._rebuild_content()
+
+        if self._narrow:
+            self.root.content = self._narrow_layout()
+        else:
+            self.page.appbar = None
+            self.root.content = ft.Row(
+                [self._sidebar_panel(290), ft.VerticalDivider(width=1), self.content],
+                spacing=0, expand=True,
+            )
         self.page.update()
+
+    def _narrow_layout(self) -> ft.Control:
+        """Phone layout: show either the lists pane or the task pane, not both."""
+        if self.mobile_pane == "lists" or self.selected is None:
+            self.page.appbar = None
+            return self._sidebar_panel(None)
+
+        lst = self.selected
+        self.page.appbar = ft.AppBar(
+            leading=ft.IconButton(
+                ft.Icons.ARROW_BACK_ROUNDED, tooltip="Lists",
+                on_click=lambda e: self._show_lists_pane()),
+            leading_width=48,
+            title=ft.Row(
+                [ft.Icon(theme.icon(lst.icon, "LIST_ALT_ROUNDED"),
+                         color=lst.color or theme.PRIMARY, size=22),
+                 ft.Text(lst.name, size=18, weight=ft.FontWeight.W_600)],
+                spacing=8),
+            center_title=False,
+            actions=[self._theme_toggle()],
+            bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
+        )
+        return self.content
+
+    def _show_lists_pane(self) -> None:
+        self.mobile_pane = "lists"
+        self.refresh()
 
     def _rebuild_sidebar(self) -> None:
         items: list[ft.Control] = []
@@ -118,6 +174,8 @@ class AppShell:
 
     def _select(self, lst: TaskList) -> None:
         self.selected = lst
+        if self._narrow:
+            self.mobile_pane = "tasks"   # drill into the list on a phone
         self.refresh()
 
     def _rebuild_content(self) -> None:
@@ -153,10 +211,12 @@ class AppShell:
                 rows.extend(build_task_row(self, t) for t in done)
             body = ft.Column(rows, spacing=0, scroll=ft.ScrollMode.AUTO, expand=True)
 
-        self.content.content = ft.Column(
-            [header, ft.Container(height=12), self._add_task_box(), ft.Container(height=12), body],
-            expand=True, spacing=0,
-        )
+        # On a phone the app bar already shows the list name, so drop the big header.
+        children: list[ft.Control] = []
+        if not self._narrow:
+            children += [header, ft.Container(height=12)]
+        children += [self._add_task_box(), ft.Container(height=12), body]
+        self.content.content = ft.Column(children, expand=True, spacing=0)
 
     def _add_task_box(self) -> ft.Control:
         field = ft.TextField(
