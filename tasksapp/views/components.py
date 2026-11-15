@@ -77,6 +77,75 @@ def sidebar_item(
     )
 
 
+def pill(icon_name: str, label: str, color, *, on_click: Optional[Callable] = None,
+         tooltip: Optional[str] = None) -> ft.Container:
+    """A small tinted chip (icon + text). Clickable when ``on_click`` is given.
+    ``color`` is a hex string (tinted background) or an ft.Colors value (neutral tint)."""
+    is_hex = isinstance(color, str) and str.startswith(color, "#")
+    tint = color if is_hex else ft.Colors.ON_SURFACE
+    return ft.Container(
+        content=ft.Row(
+            [ft.Icon(theme.icon(icon_name), size=13, color=color),
+             ft.Text(label, size=12, color=color, no_wrap=True, max_lines=1,
+                     overflow=ft.TextOverflow.ELLIPSIS)],
+            spacing=4, tight=True,
+        ),
+        padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+        bgcolor=ft.Colors.with_opacity(0.12, tint),
+        border_radius=ft.BorderRadius.all(10),
+        on_click=(lambda e: on_click()) if on_click else None,
+        ink=on_click is not None,
+        tooltip=tooltip,
+    )
+
+
+def section_card(title: str, icon_name: str, body: list[ft.Control],
+                 trailing: Optional[ft.Control] = None) -> ft.Container:
+    """A rounded card with a small heading, used to group the task-detail sections."""
+    head: list[ft.Control] = [
+        ft.Icon(theme.icon(icon_name), size=16, color=ft.Colors.ON_SURFACE_VARIANT),
+        ft.Text(title, size=13, weight=ft.FontWeight.W_600, color=ft.Colors.ON_SURFACE_VARIANT,
+                expand=True),
+    ]
+    if trailing is not None:
+        head.append(trailing)
+    return ft.Container(
+        content=ft.Column([ft.Row(head, spacing=8,
+                                  vertical_alignment=ft.CrossAxisAlignment.CENTER), *body],
+                          spacing=8, tight=True),
+        padding=ft.Padding.all(14),
+        bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
+        border_radius=ft.BorderRadius.all(theme.RADIUS),
+    )
+
+
+def dialog(page: ft.Page, title: str, body: list[ft.Control],
+           actions: list[tuple[str, Callable, str]], width: int = 380) -> ft.AlertDialog:
+    """Show a modal dialog. ``actions`` = [(label, callback, style)] where style is
+    'text' | 'filled' | 'danger'. Every button closes the dialog before its callback."""
+    def make(label: str, cb: Callable, style: str) -> ft.Control:
+        def click(e, cb=cb):
+            page.pop_dialog()
+            cb()
+        if style == "filled":
+            return ft.FilledButton(label, on_click=click)
+        if style == "danger":
+            return ft.FilledButton(label, on_click=click,
+                                   style=ft.ButtonStyle(bgcolor=theme.DANGER, color="#FFFFFF"))
+        return ft.TextButton(label, on_click=click)
+
+    dlg = ft.AlertDialog(
+        modal=True,
+        title=ft.Text(title, size=18, weight=ft.FontWeight.W_600),
+        content=ft.Container(width=width, content=ft.Column(body, spacing=10, tight=True,
+                                                             scroll=ft.ScrollMode.AUTO)),
+        actions=[make(*a) for a in actions],
+        actions_alignment=ft.MainAxisAlignment.END,
+    )
+    page.show_dialog(dlg)
+    return dlg
+
+
 def empty_state(icon_name: str, title: str, subtitle: str) -> ft.Container:
     return ft.Container(
         expand=True,
