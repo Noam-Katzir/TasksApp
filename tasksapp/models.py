@@ -124,3 +124,12 @@ class Task:
             position=row["position"],
             recurrence_id=row["recurrence_id"],
         )
+
+
+@dataclass
+class DeleteImpact:
+    """What deleting a task would touch — shown to the user before confirming."""
+    task: Task
+    owned_subtasks: list[Task]   # belong only to this task (no other parent, no list)
+    kept_subtasks: list[Task]    # direct subtasks that survive (shared or in a list)
+    dependents: list[Task]       # tasks that will stop waiting on it

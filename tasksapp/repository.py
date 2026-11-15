@@ -5,6 +5,7 @@ sync backend later means reimplementing this class, nothing else.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, datetime
@@ -13,7 +14,7 @@ from typing import Iterator, Optional
 from . import graph
 from . import recurrence as rec
 from .graph import DEPENDS_ON, PART_OF, Edge, GraphError
-from .models import Recurrence, Task, TaskList, TaskRef
+from .models import DeleteImpact, Recurrence, Task, TaskList, TaskRef
 
 SMART_SLUGS = ("today", "next", "important", "planned", "all")
 
@@ -132,16 +133,23 @@ class Repository:
         self._commit()
 
     def delete_list(self, list_id: int) -> None:
-        """Delete a user list. Tasks that end up in no list at all are removed too."""
+        """Delete a user list and the tasks that only lived there.
+
+        A task of this list is deleted when it's left with no list *and* no parent,
+        together with subtasks that belong only to it. Tasks in other lists, subtasks
+        of surviving tasks, shared subtasks, and tasks that were never in this list
+        are all kept. (Earlier versions deleted every list-less task in the database.)
+        """
         row = self.conn.execute("SELECT kind FROM lists WHERE id = ?", (list_id,)).fetchone()
         if not row or row["kind"] == "smart":
             return  # smart lists are permanent
-        self.conn.execute("DELETE FROM lists WHERE id = ?", (list_id,))
-        # Cascade removed the memberships; drop now-orphaned tasks.
-        self.conn.execute(
-            "DELETE FROM tasks WHERE id NOT IN (SELECT task_id FROM task_lists)"
-        )
-        self._commit()
+        with self.transaction():
+            members = [r[0] for r in self.conn.execute(
+                "SELECT task_id FROM task_lists WHERE list_id = ?", (list_id,))]
+            self.conn.execute("DELETE FROM lists WHERE id = ?", (list_id,))
+            homeless = {t for t in members
+                        if not self._has_membership(t) and not self._parent_ids(t)}
+            self._delete_tasks(self._owned_closure(homeless))
 
     # ---- task membership (many-to-many) ---------------------------------------
     def add_task_to_list(self, task_id: int, list_id: int) -> None:
@@ -183,6 +191,8 @@ class Repository:
                    WHERE l.kind = 'part_of' AND l.from_task_id = ? ORDER BY t.title""",
                 (task.id,))
         ]
+        task.subtask_done, task.subtask_total = self.subtask_progress(task.id)
+        task.blocked_by = [] if task.is_completed else self.get_blockers(task.id)
         return task
 
     def get_task(self, task_id: int) -> Optional[Task]:
@@ -246,9 +256,60 @@ class Repository:
         )
         self._commit()
 
-    def delete_task(self, task_id: int) -> None:
-        self.conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
-        self._commit()
+    # ---- deletion ----------------------------------------------------------------
+    def _child_ids(self, task_id: int) -> list[int]:
+        return [r[0] for r in self.conn.execute(
+            "SELECT from_task_id FROM task_links WHERE kind = 'part_of' AND to_task_id = ?",
+            (task_id,))]
+
+    def _parent_ids(self, task_id: int) -> list[int]:
+        return [r[0] for r in self.conn.execute(
+            "SELECT to_task_id FROM task_links WHERE kind = 'part_of' AND from_task_id = ?",
+            (task_id,))]
+
+    def _has_membership(self, task_id: int) -> bool:
+        return self.conn.execute(
+            "SELECT 1 FROM task_lists WHERE task_id = ?", (task_id,)).fetchone() is not None
+
+    def _owned_closure(self, seed: set[int]) -> set[int]:
+        """``seed`` plus every descendant that belongs only to tasks in the set and
+        isn't in any list itself — i.e. what would be left homeless."""
+        return graph.closure(seed, self._child_ids, self._parent_ids,
+                             eligible=lambda c: not self._has_membership(c))
+
+    def _delete_tasks(self, ids: set[int]) -> None:
+        if not ids:
+            return
+        marks = ",".join("?" * len(ids))
+        rec_ids = [r[0] for r in self.conn.execute(
+            f"SELECT recurrence_id FROM tasks WHERE id IN ({marks}) "
+            "AND recurrence_id IS NOT NULL", tuple(ids))]
+        # Cascades remove list memberships, completions and every task link.
+        self.conn.execute(f"DELETE FROM tasks WHERE id IN ({marks})", tuple(ids))
+        if rec_ids:
+            self.conn.execute(
+                f"DELETE FROM recurrences WHERE id IN ({','.join('?' * len(rec_ids))})",
+                tuple(rec_ids))
+
+    def preview_delete(self, task_id: int) -> Optional[DeleteImpact]:
+        task = self.get_task(task_id)
+        if task is None:
+            return None
+        owned = self._owned_closure({task_id}) - {task_id}
+        return DeleteImpact(
+            task=task,
+            owned_subtasks=[t for t in (self.get_task(i) for i in sorted(owned)) if t],
+            kept_subtasks=[t for t in self.get_subtasks(task_id) if t.id not in owned],
+            dependents=self.get_dependents(task_id),
+        )
+
+    def delete_task(self, task_id: int, *, with_subtasks: bool = False) -> None:
+        """Delete a task. Its links disappear (dependents stop waiting on it; parents
+        just lose a subtask). With ``with_subtasks``, subtasks that belong *only* to
+        it are deleted too; shared subtasks and ones in a list are always kept."""
+        with self.transaction():
+            ids = self._owned_closure({task_id}) if with_subtasks else {task_id}
+            self._delete_tasks(ids)
 
     # ---- task graph: subtasks (part_of) and dependencies (depends_on) ------------
     # A link row reads "from_task <kind> to_task". Both ends are the same task objects
@@ -380,13 +441,134 @@ class Repository:
             out.append(Task.from_row(r))
         return out
 
+    # ---- satisfaction rules ------------------------------------------------------
+    # A one-off task is "satisfied" when it's completed (reopening it un-satisfies it).
+    # A recurring task never stays completed, so it counts as satisfied once it has a
+    # completion logged at/after a reference time: for a dependency, when the link was
+    # created; for a subtask, when it was linked or the recurring parent last rolled over.
+    @staticmethod
+    def _satisfied_sql(t: str, since: str, alias: str = "cmp") -> str:
+        return (
+            f"(({t}.recurrence_id IS NULL AND {t}.is_completed = 1) OR "
+            f"({t}.recurrence_id IS NOT NULL AND EXISTS (SELECT 1 FROM task_completions "
+            f"{alias} WHERE {alias}.task_id = {t}.id AND {alias}.completed_at >= {since})))"
+        )
+
+    @staticmethod
+    def _child_done_sql(child: str, link: str, parent: str) -> str:
+        """Is subtask ``child`` done for ``parent`` (through link ``link``)?
+
+        A recurring subtask counts when it was completed after being linked and after
+        the parent's latest completion if the parent recurs (each cycle starts fresh).
+        Completion row ids are monotonic, so they order events within the same second.
+        """
+        return (
+            f"(({child}.recurrence_id IS NULL AND {child}.is_completed = 1) OR "
+            f"({child}.recurrence_id IS NOT NULL AND EXISTS (SELECT 1 FROM task_completions cc "
+            f"WHERE cc.task_id = {child}.id AND cc.completed_at >= {link}.created_at "
+            f"AND cc.id > COALESCE(CASE WHEN {parent}.recurrence_id IS NOT NULL THEN "
+            f"(SELECT MAX(pc.id) FROM task_completions pc WHERE pc.task_id = {parent}.id) "
+            f"END, 0))))"
+        )
+
+    def get_blockers(self, task_id: int) -> list[TaskRef]:
+        """Unsatisfied prerequisites of this task *or any of its ancestors* (waiting is
+        inherited: a subtask of a waiting task waits too)."""
+        rows = self.conn.execute(
+            f"""WITH RECURSIVE anc(id) AS (
+                    SELECT ?
+                    UNION
+                    SELECT l.to_task_id FROM task_links l JOIN anc ON l.from_task_id = anc.id
+                    WHERE l.kind = 'part_of')
+                SELECT DISTINCT p.id, p.title FROM anc
+                JOIN task_links d ON d.kind = 'depends_on' AND d.from_task_id = anc.id
+                JOIN tasks p ON p.id = d.to_task_id
+                WHERE NOT {self._satisfied_sql('p', 'd.created_at')}
+                ORDER BY p.title""",
+            (task_id,)).fetchall()
+        return [TaskRef(r["id"], r["title"]) for r in rows]
+
+    def subtask_progress(self, task_id: int) -> tuple[int, int]:
+        """(done, total) for the direct subtasks of ``task_id``."""
+        row = self.conn.execute(
+            f"""SELECT COUNT(*) AS total,
+                       COALESCE(SUM(CASE WHEN {self._child_done_sql('c', 'l', 'par')}
+                                    THEN 1 ELSE 0 END), 0) AS done
+                FROM task_links l
+                JOIN tasks c ON c.id = l.from_task_id
+                JOIN tasks par ON par.id = l.to_task_id
+                WHERE l.kind = 'part_of' AND l.to_task_id = ?""",
+            (task_id,)).fetchone()
+        return row["done"], row["total"]
+
+    def get_open_subtasks(self, task_id: int) -> list[Task]:
+        """Every unfinished task below ``task_id`` (all levels), for the
+        "complete with subtasks?" prompt. Each comes with its parents hydrated, so the
+        UI can flag ones shared with tasks outside this one."""
+        out: dict[int, Task] = {}
+        todo, seen = [task_id], {task_id}
+        while todo:
+            parent = todo.pop()
+            rows = self.conn.execute(
+                f"""SELECT c.*, {self._child_done_sql('c', 'l', 'par')} AS done
+                    FROM task_links l
+                    JOIN tasks c ON c.id = l.from_task_id
+                    JOIN tasks par ON par.id = l.to_task_id
+                    WHERE l.kind = 'part_of' AND l.to_task_id = ?
+                    ORDER BY l.position""",
+                (parent,)).fetchall()
+            for r in rows:
+                if not r["done"] and r["id"] not in out:
+                    out[r["id"]] = self._hydrate(Task.from_row(r))
+                if r["id"] not in seen:
+                    seen.add(r["id"])
+                    todo.append(r["id"])
+        return list(out.values())
+
+    def parents_ready(self, task_id: int) -> list[TaskRef]:
+        """Open parents of ``task_id`` whose subtasks are now all done — the UI offers
+        a one-tap "Complete parent" after a subtask is ticked."""
+        ready = []
+        for p in self.get_parents(task_id):
+            if p.is_completed:
+                continue
+            done, total = self.subtask_progress(p.id)
+            if total and done == total:
+                ready.append(TaskRef(p.id, p.title))
+        return ready
+
     # ---- completion (with recurrence) -----------------------------------------
-    def complete_task(self, task_id: int) -> Task:
-        """Mark a task done. If it recurs, advance it to the next occurrence instead of
-        closing it, and log the completion for history."""
+    def complete_task(self, task_id: int, *, include_subtasks: bool = False) -> Task:
+        """Mark a task done (hybrid rule: parents are never completed automatically).
+
+        * One-off task: closed.
+        * Recurring task: logs the completion and rolls to its next date. If it has
+          subtasks, the ones that belong only to it are reopened for the next cycle
+          (a reusable checklist); shared subtasks are left alone.
+        * ``include_subtasks``: also completes every open subtask below it first.
+        """
+        with self.transaction():
+            if include_subtasks:
+                for sub in self.get_open_subtasks(task_id):
+                    self._complete_one(sub.id)
+            self._complete_one(task_id)
+        return self.get_task(task_id)  # type: ignore[return-value]
+
+    def _reset_checklist(self, task_id: int) -> None:
+        """Reopen subtasks owned only by ``task_id`` (all levels; shared ones skipped)."""
+        owned = graph.closure({task_id}, self._child_ids, self._parent_ids) - {task_id}
+        if owned:
+            marks = ",".join("?" * len(owned))
+            self.conn.execute(
+                f"UPDATE tasks SET is_completed = 0, completed_at = NULL "
+                f"WHERE id IN ({marks}) AND recurrence_id IS NULL", tuple(owned))
+
+    def _complete_one(self, task_id: int) -> None:
         task = self.get_task(task_id)
         if task is None:
             raise ValueError(f"No task {task_id}")
+        if task.recurrence is None and task.is_completed:
+            return                                    # already done; don't log twice
         self.conn.execute(
             "INSERT INTO task_completions (task_id, completed_on, completed_at) VALUES (?, ?, ?)",
             (task_id, _today_iso(), _now()),
@@ -398,19 +580,61 @@ class Repository:
                 "UPDATE tasks SET due_date = ?, is_completed = 0, completed_at = NULL WHERE id = ?",
                 (nxt.isoformat(), task_id),
             )
+            self._reset_checklist(task_id)
         else:
             self.conn.execute(
                 "UPDATE tasks SET is_completed = 1, completed_at = ? WHERE id = ?",
                 (_now(), task_id),
             )
-        self._commit()
-        return self.get_task(task_id)  # type: ignore[return-value]
 
     def uncomplete_task(self, task_id: int) -> None:
         self.conn.execute(
             "UPDATE tasks SET is_completed = 0, completed_at = NULL WHERE id = ?", (task_id,)
         )
         self._commit()
+
+    # ---- actionable ("Next up") --------------------------------------------------
+    def _actionable_sql(self, select: str, include_containers: bool) -> str:
+        containers = "" if include_containers else f"""
+              AND NOT EXISTS (
+                  SELECT 1 FROM task_links l JOIN tasks c ON c.id = l.from_task_id
+                  WHERE l.kind = 'part_of' AND l.to_task_id = t.id
+                    AND NOT {self._child_done_sql('c', 'l', 't')})"""
+        return f"""
+            WITH RECURSIVE
+            anc(task_id, anc_id) AS (          -- each open task paired with itself + ancestors
+                SELECT id, id FROM tasks WHERE is_completed = 0
+                UNION
+                SELECT anc.task_id, l.to_task_id FROM anc
+                JOIN task_links l ON l.kind = 'part_of' AND l.from_task_id = anc.anc_id),
+            blocked(task_id) AS (              -- it, or an ancestor, waits on something open
+                SELECT DISTINCT anc.task_id FROM anc
+                JOIN task_links d ON d.kind = 'depends_on' AND d.from_task_id = anc.anc_id
+                JOIN tasks p ON p.id = d.to_task_id
+                WHERE NOT {self._satisfied_sql('p', 'd.created_at')})
+            SELECT {select} FROM tasks t
+            WHERE t.is_completed = 0
+              -- a recurring task already done for this cycle isn't due again yet
+              AND (t.recurrence_id IS NULL OR t.due_date IS NULL OR t.due_date <= ?)
+              AND t.id NOT IN (SELECT task_id FROM blocked){containers}
+            ORDER BY t.is_important DESC, t.due_date IS NULL, t.due_date, t.position"""
+
+    def get_actionable_tasks(self, *, include_containers: bool = False) -> list[Task]:
+        """Tasks you can work on right now.
+
+        Actionable = unfinished, and neither the task nor any of its ancestors has an
+        unsatisfied prerequisite. A recurring task counts as unfinished only once its
+        current occurrence is due. By default, parents that still have open subtasks
+        are left out (the subtasks are the doable work); they appear once their
+        subtasks are done, ready to be ticked.
+        """
+        rows = self.conn.execute(
+            self._actionable_sql("t.*", include_containers), (_today_iso(),)).fetchall()
+        return [self._hydrate(Task.from_row(r)) for r in rows]
+
+    def _actionable_ids(self) -> list[int]:
+        return [r[0] for r in self.conn.execute(
+            self._actionable_sql("t.id", False), (_today_iso(),))]
 
     # ---- queries per list ------------------------------------------------------
     def _is_smart(self, list_id: int) -> bool:
@@ -436,6 +660,8 @@ class Repository:
         if list_obj.kind != "smart":
             return ("id IN (SELECT task_id FROM task_lists WHERE list_id = ?)", (list_obj.id,))
         slug = list_obj.slug
+        if slug == "next":
+            return ("id IN (SELECT value FROM json_each(?))", (json.dumps(self._actionable_ids()),))
         if slug == "important":
             return ("is_important = 1", ())
         if slug == "planned":
