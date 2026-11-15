@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "project": "Room renovation",
+  "tasks": [
+    {
+      "id": "phase1",
+      "title": "Build phase one",
+      "description": "Get the room ready for furniture.",
+      "status": "todo",
+      "due_date": "2026-12-20",
+      "parents": [],
+      "depends_on": []
+    },
+    {
+      "id": "design",
+      "title": "Design the room",
+      "description": "Sketch the layout and pick colours.",
+      "status": "done",
+      "parents": ["phase1"],
+      "depends_on": []
+    },
+    {
+      "id": "inspect",
+      "title": "Inspect the room",
+      "description": "Check walls and wiring against the design.",
+      "status": "todo",
+      "due_date": "2026-12-05",
+      "parents": ["phase1"],
+      "depends_on": ["design"]
+    },
+    {
+      "id": "paint",
+      "title": "Paint the walls",
+      "description": "",
+      "status": "todo",
+      "parents": ["phase1"],
+      "depends_on": []
+    },
+    {
+      "id": "floor",
+      "title": "Lay the floor",
+      "description": "",
+      "status": "todo",
+      "parents": ["phase1"],
+      "depends_on": []
+    },
+    {
+      "id": "supplies",
+      "title": "Buy supplies",
+      "description": "One trip for paint, tape and floor underlay.",
+      "status": "todo",
+      "parents": ["paint", "floor"],
+      "depends_on": []
+    }
+  ]
+}
