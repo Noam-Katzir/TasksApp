@@ -41,3 +41,10 @@ def test_fresh_database_is_created_at_latest_version(tmp_path):
     assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
     assert "task_links" in _tables(conn)
     conn.close()
+
+
+def test_packaged_app_stores_db_in_flet_app_data(tmp_path, monkeypatch):
+    monkeypatch.delenv("TASKSAPP_DB", raising=False)
+    monkeypatch.setenv("FLET_APP_STORAGE_DATA", str(tmp_path / "appdata"))
+    assert db.default_db_path() == tmp_path / "appdata" / "tasks.db"
+    assert (tmp_path / "appdata").is_dir()

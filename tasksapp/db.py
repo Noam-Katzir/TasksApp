@@ -23,6 +23,13 @@ def default_db_path() -> Path:
     override = os.environ.get("TASKSAPP_DB")
     if override:
         return Path(override)
+    # Packaged Flet apps (Android APK, desktop builds) provide a persistent, writable
+    # app-data folder that survives app updates — prefer it over the home directory.
+    app_data = os.environ.get("FLET_APP_STORAGE_DATA")
+    if app_data:
+        root = Path(app_data)
+        root.mkdir(parents=True, exist_ok=True)
+        return root / "tasks.db"
     root = Path.home() / ".tasksapp"
     root.mkdir(parents=True, exist_ok=True)
     return root / "tasks.db"
