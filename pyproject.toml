@@ -9,6 +9,13 @@ dependencies = [
     "python-dateutil>=2.9",
 ]
 
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
 # Metadata for `flet build` (Android/desktop packaging).
 [tool.flet]
 org = "com.noamkatzir"

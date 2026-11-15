@@ -10,7 +10,7 @@ import os
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def default_db_path() -> Path:
@@ -38,7 +38,7 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
     return conn
 
 
-SCHEMA = """
+SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS lists (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     slug        TEXT UNIQUE,                       -- set for built-in smart lists only
@@ -89,11 +89,66 @@ CREATE INDEX IF NOT EXISTS idx_task_lists_task ON task_lists(task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_date);
 """
 
+# v2 — task graph (subtasks with several parents + dependencies) and JSON imports.
+# Runs inside one transaction so a half-migrated database is impossible.
+MIGRATION_V2 = """
+BEGIN;
+
+-- Task-to-task links. Each row reads "from_task <kind> to_task":
+--   part_of    : child  -> parent       ("Inspect part_of Build phase one")
+--   depends_on : task   -> prerequisite ("Inspect depends_on Design")
+CREATE TABLE IF NOT EXISTS task_links (
+    from_task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    to_task_id   INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind         TEXT NOT NULL CHECK (kind IN ('part_of', 'depends_on')),
+    position     INTEGER NOT NULL DEFAULT 0,   -- order of subtasks under a parent
+    created_at   TEXT NOT NULL,
+    PRIMARY KEY (kind, from_task_id, to_task_id),
+    CHECK (from_task_id <> to_task_id)
+);
+CREATE INDEX IF NOT EXISTS idx_task_links_to ON task_links(kind, to_task_id);
+
+-- One row per imported file (by canonical content hash) to detect re-imports.
+CREATE TABLE IF NOT EXISTS imports (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    content_hash TEXT NOT NULL UNIQUE,
+    source_name  TEXT,
+    task_count   INTEGER NOT NULL,
+    imported_at  TEXT NOT NULL
+);
+-- Which task each file-local id became (enables a future "update from file").
+CREATE TABLE IF NOT EXISTS import_tasks (
+    import_id INTEGER NOT NULL REFERENCES imports(id) ON DELETE CASCADE,
+    local_id  TEXT NOT NULL,
+    task_id   INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+    PRIMARY KEY (import_id, local_id)
+);
+
+-- Exact completion time (recurring prerequisites count completions made after a
+-- link was created). Older rows only had a date: assume the start of that day.
+ALTER TABLE task_completions ADD COLUMN completed_at TEXT;
+UPDATE task_completions SET completed_at = completed_on || 'T00:00:00'
+ WHERE completed_at IS NULL;
+
+PRAGMA user_version = 2;
+COMMIT;
+"""
+
+# Kept for backwards compatibility with anything importing the old name.
+SCHEMA = SCHEMA_V1
+
 
 def _migrate(conn: sqlite3.Connection) -> None:
-    """Create tables and bump ``user_version``. Extend with `if version < N` blocks."""
+    """Bring the schema up to ``SCHEMA_VERSION``, one ``if version < N`` block per step."""
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version < 1:
-        conn.executescript(SCHEMA)
-    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-    conn.commit()
+        conn.executescript(SCHEMA_V1)
+        conn.execute("PRAGMA user_version = 1")
+        conn.commit()
+    if version < 2:
+        try:
+            conn.executescript(MIGRATION_V2)
+        except sqlite3.Error:
+            if conn.in_transaction:
+                conn.rollback()       # leave the database exactly as it was
+            raise

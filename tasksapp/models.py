@@ -6,7 +6,7 @@ future sync layer (which will produce the same objects from a remote source) a d
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Optional
 
@@ -75,6 +75,13 @@ class TaskList:
         )
 
 
+@dataclass(frozen=True)
+class TaskRef:
+    """A lightweight pointer to another task (for chips like 'Waiting on: …')."""
+    id: int
+    title: str
+
+
 @dataclass
 class Task:
     id: int
@@ -89,6 +96,20 @@ class Task:
     # Hydrated separately when needed:
     recurrence: Optional[Recurrence] = None
     list_ids: Optional[list[int]] = None
+    # Task-graph context (hydrated by the repository):
+    parents: list[TaskRef] = field(default_factory=list)     # tasks this is part of
+    subtask_total: int = 0
+    subtask_done: int = 0
+    blocked_by: list[TaskRef] = field(default_factory=list)  # unsatisfied prerequisites,
+                                                             # own or inherited from parents
+
+    @property
+    def has_subtasks(self) -> bool:
+        return self.subtask_total > 0
+
+    @property
+    def is_blocked(self) -> bool:
+        return bool(self.blocked_by) and not self.is_completed
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> "Task":
