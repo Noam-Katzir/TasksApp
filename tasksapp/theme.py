@@ -6,11 +6,14 @@ change. Colors are a modern indigo/violet accent on a soft neutral surface.
 from __future__ import annotations
 
 import flet as ft
+import json
+import os
+from pathlib import Path
 
 # ---- palette ---------------------------------------------------------------------
-PRIMARY = "#6366F1"        # indigo-500
-PRIMARY_DARK = "#4F46E5"   # indigo-600
-ACCENT = "#8B5CF6"         # violet-500
+PRIMARY = "#6574D9"
+PRIMARY_DARK = "#4B59B5"
+ACCENT = "#40B8A0"
 DANGER = "#EF4444"
 WARNING = "#F59E0B"
 SUCCESS = "#10B981"
@@ -31,10 +34,22 @@ def apply_theme(page: ft.Page, mode: str = "system") -> None:
     """Install light+dark themes and the seed color on the page."""
     page.theme = ft.Theme(color_scheme_seed=PRIMARY, use_material3=True)
     page.dark_theme = ft.Theme(color_scheme_seed=PRIMARY, use_material3=True)
+    storage = os.environ.get("FLET_APP_STORAGE_DATA")
+    if storage and mode == "system":
+        try:
+            mode = json.loads((Path(storage) / "appearance.json").read_text())["mode"]
+        except (OSError, ValueError, KeyError):
+            pass
     page.theme_mode = {
         "light": ft.ThemeMode.LIGHT,
         "dark": ft.ThemeMode.DARK,
     }.get(mode, ft.ThemeMode.SYSTEM)
+
+
+def save_mode(mode: str) -> None:
+    storage = os.environ.get("FLET_APP_STORAGE_DATA")
+    if storage:
+        (Path(storage) / "appearance.json").write_text(json.dumps({"mode": mode}))
 
 
 def icon(name: str | None, fallback: str = "CIRCLE_OUTLINED"):

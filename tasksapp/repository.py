@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import secrets
 from contextlib import contextmanager
 from datetime import date, datetime
-from typing import Iterator, Optional
+from typing import Callable, Iterator, Optional
 
 from . import graph
 from . import recurrence as rec
@@ -31,6 +32,12 @@ class Repository:
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
         self._tx_depth = 0
+        self.on_commit: Optional[Callable[[], None]] = None
+        self.random_ids = False
+
+    def new_id(self) -> Optional[int]:
+        """Keep existing IDs intact; synced writers allocate independent safe JSON integers."""
+        return secrets.randbelow(2**52 - 1) + 1 if self.random_ids else None
 
     # ---- transactions ------------------------------------------------------------
     @contextmanager
@@ -52,11 +59,13 @@ class Repository:
             raise
         self._tx_depth -= 1
         if outer:
-            self.conn.commit()
+            self._commit()
 
     def _commit(self) -> None:
         if self._tx_depth == 0:
             self.conn.commit()
+            if self.on_commit is not None:
+                self.on_commit()
 
     # ---- lists -----------------------------------------------------------------
     def get_lists(self) -> list[TaskList]:
@@ -98,9 +107,9 @@ class Repository:
             "SELECT COALESCE(MAX(position), 0) + 1 FROM lists WHERE kind != 'smart'"
         ).fetchone()[0]
         cur = self.conn.execute(
-            """INSERT INTO lists (slug, name, kind, color, icon, due_date, position, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (slug, name, kind, color, icon, due_date.isoformat() if due_date else None, pos, _now()),
+            """INSERT INTO lists (id, slug, name, kind, color, icon, due_date, position, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (self.new_id(), slug, name, kind, color, icon, due_date.isoformat() if due_date else None, pos, _now()),
         )
         self._commit()
         return self.get_list(cur.lastrowid)  # type: ignore[arg-type]
@@ -212,9 +221,9 @@ class Repository:
             "SELECT COALESCE(MAX(position), 0) + 1 FROM tasks"
         ).fetchone()[0]
         cur = self.conn.execute(
-            """INSERT INTO tasks (title, notes, due_date, is_important, position, created_at)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (title, notes, due_date.isoformat() if due_date else None,
+            """INSERT INTO tasks (id, title, notes, due_date, is_important, position, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (self.new_id(), title, notes, due_date.isoformat() if due_date else None,
              int(is_important), pos, _now()),
         )
         task_id = cur.lastrowid
@@ -570,8 +579,8 @@ class Repository:
         if task.recurrence is None and task.is_completed:
             return                                    # already done; don't log twice
         self.conn.execute(
-            "INSERT INTO task_completions (task_id, completed_on, completed_at) VALUES (?, ?, ?)",
-            (task_id, _today_iso(), _now()),
+            "INSERT INTO task_completions (id, task_id, completed_on, completed_at) VALUES (?, ?, ?, ?)",
+            (self.new_id(), task_id, _today_iso(), _now()),
         )
         if task.recurrence is not None:
             base = task.due_date or date.today()
@@ -698,8 +707,8 @@ class Repository:
         if freq:
             anchor = (task.due_date or date.today()).isoformat()
             cur = self.conn.execute(
-                "INSERT INTO recurrences (freq, interval, anchor_date) VALUES (?, ?, ?)",
-                (freq, max(1, interval), anchor),
+                "INSERT INTO recurrences (id, freq, interval, anchor_date) VALUES (?, ?, ?, ?)",
+                (self.new_id(), freq, max(1, interval), anchor),
             )
             self.conn.execute(
                 "UPDATE tasks SET recurrence_id = ? WHERE id = ?", (cur.lastrowid, task_id)

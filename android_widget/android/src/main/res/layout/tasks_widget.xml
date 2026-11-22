@@ -1,0 +1,28 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tasks_widget_root"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/tasks_widget_background"
+    android:orientation="vertical" android:padding="12dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center_vertical" android:orientation="horizontal">
+        <TextView android:id="@+id/tasks_widget_title"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:maxLines="1" android:ellipsize="end"
+            android:text="@string/tasks_widget_label" android:textColor="#24204A"
+            android:textSize="17sp" android:textStyle="bold" />
+        <ImageButton android:id="@+id/tasks_widget_settings"
+            android:layout_width="48dp" android:layout_height="48dp"
+            android:src="@android:drawable/ic_menu_manage"
+            android:background="@drawable/tasks_widget_button"
+            android:tint="#443878" android:contentDescription="@string/tasks_widget_configure" />
+    </LinearLayout>
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1">
+        <ListView android:id="@+id/tasks_widget_rows"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:divider="@android:color/transparent" />
+        <TextView android:id="@+id/tasks_widget_empty" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:textColor="#524C6B"
+            android:padding="6dp" />
+    </FrameLayout>
+</LinearLayout>

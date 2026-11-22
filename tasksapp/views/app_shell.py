@@ -15,12 +15,14 @@ from typing import Optional
 
 import flet as ft
 
-from .. import importer, theme
+from .. import importer, theme, commands, json_help
+import json
 from ..models import Task, TaskList
 from ..repository import Repository
 from . import components as C
 from .task_detail import build_detail_panel
 from .task_row import build_task_row
+from . import sync_settings
 
 # colors cycled through when the user creates a new list/project
 _LIST_COLORS = ["#6366F1", "#8B5CF6", "#EC4899", "#F59E0B", "#10B981", "#06B6D4", "#EF4444"]
@@ -75,14 +77,18 @@ class AppShell:
                 [
                     ft.Icon(ft.Icons.TASK_ALT_ROUNDED, color=theme.PRIMARY, size=26),
                     ft.Text("TasksApp", size=20, weight=ft.FontWeight.BOLD, expand=True),
-                    ft.IconButton(ft.Icons.UPLOAD_FILE_ROUNDED, icon_size=20,
-                                  tooltip="Import tasks from a JSON file",
-                                  on_click=self._import_clicked),
+                    self._import_button(),
                     self._theme_toggle(),
                 ],
                 spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
+
+    def _import_button(self) -> ft.Control:
+        if self._narrow:
+            return ft.TextButton("Import JSON", on_click=self._import_clicked)
+        return ft.IconButton(ft.Icons.UPLOAD_FILE_ROUNDED, icon_size=20,
+                             tooltip="Import JSON", on_click=self._import_clicked)
 
     def _theme_toggle(self) -> ft.Control:
         dark = self.page.theme_mode == ft.ThemeMode.DARK
@@ -96,21 +102,56 @@ class AppShell:
         self.page.theme_mode = (
             ft.ThemeMode.LIGHT if self.page.theme_mode == ft.ThemeMode.DARK
             else ft.ThemeMode.DARK)
+        theme.save_mode(self.page.theme_mode.value)
         self.refresh()
+        if self.repo.on_commit:
+            self.repo.on_commit()
 
     def _sidebar_footer(self) -> ft.Control:
         return ft.Container(
             padding=ft.Padding.symmetric(horizontal=10, vertical=10),
             content=ft.Row(
                 [
+                    ft.IconButton(ft.Icons.CODE_ROUNDED, tooltip="JSON guide",
+                                  on_click=lambda e: self._json_guide()),
+                    ft.IconButton(ft.Icons.CLOUD_SYNC_ROUNDED, tooltip="Cloud sync",
+                                  on_click=lambda e: sync_settings.show(self)),
                     ft.TextButton("New list", icon=ft.Icons.ADD_ROUNDED,
                                   on_click=lambda e: self._prompt_new_list("list")),
                     ft.TextButton("New project", icon=ft.Icons.CREATE_NEW_FOLDER_ROUNDED,
                                   on_click=lambda e: self._prompt_new_list("project")),
                 ],
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN, wrap=True,
             ),
         )
+
+    def _json_guide(self) -> None:
+        guide = json_help.reference()
+        clipboard = ft.Clipboard()
+
+        async def copy_guide(e=None):
+            await clipboard.set(guide)
+            self.toast("JSON guide copied")
+
+        async def copy_data(e=None):
+            data = {
+                "tasks": [commands.task_document(self.repo, row[0])
+                          for row in self.repo.conn.execute("SELECT id FROM tasks ORDER BY id")],
+                "lists": [commands.list_document(self.repo, item.id)
+                          for item in self.repo.get_lists()],
+            }
+            await clipboard.set(json.dumps(data, indent=2, ensure_ascii=False))
+            self.toast("Current IDs and versions copied")
+
+        self.page.show_dialog(ft.AlertDialog(
+            title=ft.Text("JSON guide"),
+            content=ft.Container(width=520, height=400, content=ft.Column([
+                ft.Text(guide, selectable=True, size=12),
+            ], scroll=ft.ScrollMode.AUTO)),
+            actions=[ft.TextButton("Copy guide", on_click=copy_guide),
+                     ft.TextButton("Copy current data", on_click=copy_data),
+                     ft.TextButton("Close", on_click=lambda e: self.page.pop_dialog())],
+        ))
 
     def _sidebar_panel(self, width: Optional[int]) -> ft.Control:
         """The lists panel — fixed-width on desktop, full-width as the phone 'lists' pane."""
@@ -182,10 +223,14 @@ class AppShell:
             title=ft.Row(
                 [ft.Icon(theme.icon(lst.icon, "LIST_ALT_ROUNDED"),
                          color=lst.color or theme.PRIMARY, size=22),
-                 ft.Text(lst.name, size=18, weight=ft.FontWeight.W_600)],
+                 ft.Text(lst.name, size=18, weight=ft.FontWeight.W_600, expand=True,
+                         max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)],
                 spacing=8),
             center_title=False,
-            actions=[self._theme_toggle()],
+            actions=[self._import_button(),
+                     ft.IconButton(ft.Icons.CLOUD_SYNC_ROUNDED, tooltip="Cloud sync",
+                                   on_click=lambda e: sync_settings.show(self)),
+                     self._theme_toggle()],
             bgcolor=ft.Colors.SURFACE_CONTAINER_HIGHEST,
         )
         return self.content
@@ -473,19 +518,24 @@ class AppShell:
 
     # ---- import ------------------------------------------------------------------
     async def _import_clicked(self, e=None) -> None:
-        files = await self.file_picker.pick_files(
-            dialog_title="Import tasks (JSON)",
-            file_type=ft.FilePickerFileType.CUSTOM, allowed_extensions=["json"],
-            with_data=True)
+        try:
+            files = await self.file_picker.pick_files(
+                dialog_title="Import tasks (JSON)",
+                file_type=ft.FilePickerFileType.CUSTOM, allowed_extensions=["json"],
+                with_data=True)
+        except (OSError, RuntimeError, TimeoutError):
+            self.toast("Couldn't open or read the selected file. Save it to Downloads and try again.",
+                       error=True)
+            return
         if not files:
             return
         f = files[0]
-        if f.bytes:
+        if f.bytes is not None:
             result = importer.import_bytes(self.repo, bytes(f.bytes), f.name)
         elif f.path:
             result = importer.import_file(self.repo, f.path)
         else:
-            self.toast("Couldn't read that file.", error=True)
+            self.toast("Couldn't read that file. Save it to Downloads and try again.", error=True)
             return
         self.show_import_result(result)
 

@@ -119,11 +119,12 @@ def build_task_row(shell, task: Task, depth: int = 0,
     row = ft.Container(
         content=ft.Row([check, body, *trailing], spacing=4,
                        vertical_alignment=ft.CrossAxisAlignment.CENTER),
-        padding=ft.Padding.symmetric(horizontal=8, vertical=2),
-        margin=ft.Margin.only(left=depth * 28, bottom=6),
+        padding=ft.Padding.symmetric(horizontal=10, vertical=5),
+        margin=ft.Margin.only(left=depth * 28, bottom=8),
         bgcolor=(ft.Colors.with_opacity(0.10, theme.PRIMARY) if selected
-                 else ft.Colors.SURFACE_CONTAINER_HIGHEST),
-        border=ft.Border.all(1.5, theme.PRIMARY) if selected else None,
+                 else ft.Colors.with_opacity(0.06, theme.ACCENT)),
+        border=ft.Border.all(1.5, theme.PRIMARY) if selected
+               else ft.Border.all(1, ft.Colors.with_opacity(0.12, theme.PRIMARY)),
         border_radius=ft.BorderRadius.all(theme.RADIUS),
     )
     if not expanded:

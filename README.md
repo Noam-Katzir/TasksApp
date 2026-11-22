@@ -80,6 +80,9 @@ Package with Flet's build tooling (requires the Flutter SDK):
 flet build apk
 ```
 
+See [Android home-screen widget](docs/android-widget.md) for setup, reconfiguration,
+and a device test checklist.
+
 ## Project layout
 
 ```

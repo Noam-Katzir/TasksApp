@@ -1,0 +1,8 @@
+<resources>
+    <string name="tasks_widget_label">TasksApp list</string>
+    <string name="tasks_widget_configure">Choose list</string>
+    <string name="tasks_widget_empty">No open tasks</string>
+    <string name="tasks_widget_missing">List unavailable. Choose another list.</string>
+    <string name="tasks_widget_setup">Open TasksApp once to load your lists.</string>
+    <string name="tasks_widget_complete">Complete task</string>
+</resources>

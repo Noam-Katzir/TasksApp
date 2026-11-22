@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: tasksapp-api
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements-server.txt
+    startCommand: uvicorn tasksapp.api:app --host 0.0.0.0 --port $PORT --proxy-headers
+    healthCheckPath: /health
+    disk:
+      name: tasksapp-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: TASKSAPP_SERVER_DB
+        value: /data/tasks.db
+      - key: TZ
+        value: Asia/Jerusalem
+      - key: TASKSAPP_API_KEYS
+        sync: false
+      - key: TASKSAPP_PHONE_KEYS
+        sync: false

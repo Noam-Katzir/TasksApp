@@ -2,7 +2,9 @@
 the user flows (no window is ever opened)."""
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import flet as ft
 import pytest
@@ -198,3 +200,53 @@ def test_import_result_dialogs(repo):
     assert "Already imported" in texts(page.dialogs[-1])
     shell.show_import_result(importer.import_text(repo, "{oops", "bad.json"))
     assert "Nothing was imported" in texts(page.dialogs[-1])
+
+
+def test_phone_import_from_tasks_and_lists(repo, monkeypatch):
+    page = FakePage(360)
+    shell = AppShell(page, repo)
+    shell.build()
+    selected = ft.FilePickerFile(id=1, name=EXAMPLE.name, size=EXAMPLE.stat().st_size,
+                                 bytes=EXAMPLE.read_bytes())
+    picker = AsyncMock(return_value=[selected])
+    monkeypatch.setattr(ft.FilePicker, "pick_files", picker)
+
+    def import_from(control):
+        button = next(c for c in walk(control)
+                      if isinstance(c, ft.TextButton) and c.content == "Import JSON")
+        asyncio.run(button.on_click(None))
+        assert picker.call_args.kwargs["with_data"] is True
+        assert picker.call_args.kwargs["allowed_extensions"] == ["json"]
+
+    import_from(page.appbar)
+    assert "Import complete" in texts(page.dialogs[-1])
+    shell._show_lists_pane()
+    import_from(shell.root)
+    assert "Already imported" in texts(page.dialogs[-1])
+
+
+@pytest.mark.parametrize("response", ["cancel", "empty", "path", "error"])
+def test_phone_import_picker_outcomes(repo, monkeypatch, response):
+    page = FakePage(360)
+    shell = AppShell(page, repo)
+    shell.build()
+    files = {
+        "cancel": [],
+        "empty": [ft.FilePickerFile(id=1, name="empty.json", size=0, bytes=b"")],
+        "path": [ft.FilePickerFile(id=1, name=EXAMPLE.name, size=EXAMPLE.stat().st_size,
+                                   path=str(EXAMPLE))],
+    }
+    picker = AsyncMock(return_value=files.get(response),
+                       side_effect=RuntimeError("Picker failed") if response == "error" else None)
+    monkeypatch.setattr(ft.FilePicker, "pick_files", picker)
+
+    asyncio.run(shell._import_clicked())
+
+    if response == "cancel":
+        assert not page.dialogs
+    elif response == "empty":
+        assert "Nothing was imported" in texts(page.dialogs[-1])
+    elif response == "path":
+        assert "Import complete" in texts(page.dialogs[-1])
+    else:
+        assert "Downloads" in page.dialogs[-1].content.value

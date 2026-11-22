@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "project": "Weekend errands",
+  "tasks": [
+    {"id": "groceries", "title": "Buy groceries"},
+    {"id": "parcel", "title": "Pick up the parcel"}
+  ]
+}

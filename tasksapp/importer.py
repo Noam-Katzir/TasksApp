@@ -180,8 +180,9 @@ def validate_text(text: str) -> tuple[Optional[ValidatedFile], list[ImportIssue]
             bad("description", "Must be a string.")
             notes = ""
         status = raw.get("status", "todo")
-        if status not in STATUSES:
+        if not isinstance(status, str) or status not in STATUSES:
             bad("status", f"Must be one of: {', '.join(STATUSES)} (got {status!r}).")
+            status = "todo"
         due = None
         due_raw = raw.get("due_date")
         if due_raw is not None:
@@ -265,6 +266,19 @@ def _fmt_when(iso: str) -> str:
 
 
 def import_text(repo: Repository, text: str, source_name: Optional[str] = None) -> ImportResult:
+    from . import commands
+
+    try:
+        document = json.loads(text)
+    except json.JSONDecodeError:
+        document = None
+    if isinstance(document, dict) and document.get("version") == 2:
+        try:
+            result = commands.apply(repo, document)
+            return ImportResult("imported", f"Applied {len(result['results'])} JSON operations.")
+        except (ValueError, TypeError) as error:
+            return ImportResult("invalid", "The JSON operations were rolled back.",
+                                issues=[ImportIssue(f"version 2: {error}")])
     validated, issues = validate_text(text)
     if validated is None:
         return ImportResult("invalid", f"Nothing was imported — {len(issues)} problem(s) found.",
@@ -294,9 +308,9 @@ def import_text(repo: Repository, text: str, source_name: Optional[str] = None) 
     try:
         with repo.transaction():
             import_id = repo.conn.execute(
-                "INSERT INTO imports (content_hash, source_name, task_count, imported_at) "
-                "VALUES (?, ?, ?, ?)",
-                (validated.content_hash, source_name, len(validated.tasks),
+                "INSERT INTO imports (id, content_hash, source_name, task_count, imported_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (repo.new_id(), validated.content_hash, source_name, len(validated.tasks),
                  datetime.now().isoformat(timespec="seconds"))).lastrowid
             project = next((l for l in repo.get_user_lists()
                             if l.name.casefold() == name.casefold()), None)

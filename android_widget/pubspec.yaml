@@ -1,0 +1,15 @@
+name: tasksapp_widget
+description: TasksApp's native Android home-screen widget.
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: ^3.5.0
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: com.noamkatzir.tasksapp.widget
+        pluginClass: TasksWidgetPlugin

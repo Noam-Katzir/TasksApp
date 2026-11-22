@@ -1,0 +1,23 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tasks_widget_row" android:layout_width="match_parent"
+    android:layout_height="wrap_content" android:orientation="vertical"
+    android:paddingStart="6dp" android:paddingEnd="6dp" android:paddingTop="8dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+    <TextView android:id="@+id/tasks_widget_task"
+        android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+        android:minHeight="32dp" android:gravity="center_vertical"
+        android:maxLines="2" android:ellipsize="end" android:textSize="14sp" />
+    <ImageButton android:id="@+id/tasks_widget_complete"
+        android:layout_width="44dp" android:layout_height="44dp"
+        android:src="@android:drawable/checkbox_off_background"
+        android:background="@drawable/tasks_widget_button"
+        android:contentDescription="@string/tasks_widget_complete" />
+    </LinearLayout>
+    <TextView android:id="@+id/tasks_widget_date"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingBottom="8dp" android:textSize="12sp" />
+    <ImageView android:id="@+id/tasks_widget_divider"
+        android:layout_width="match_parent" android:layout_height="1dp"
+        android:background="#DCD8EE" android:importantForAccessibility="no" />
+</LinearLayout>

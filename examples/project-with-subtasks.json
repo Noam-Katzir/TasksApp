@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "project": "Set up the home office",
+  "tasks": [
+    {"id": "desk", "title": "Set up the desk"},
+    {"id": "measure", "title": "Measure the wall", "status": "done", "parents": ["desk"]},
+    {"id": "assemble", "title": "Assemble the desk", "parents": ["desk"]}
+  ]
+}

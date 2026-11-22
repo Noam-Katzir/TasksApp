@@ -42,6 +42,23 @@ def assert_rejected(repo, text, *fragments):
 
 
 # ---- happy path -----------------------------------------------------------------------
+@pytest.mark.parametrize(("filename", "count"), [
+    ("simple-list.json", 2),
+    ("project-with-subtasks.json", 3),
+    ("room-renovation.json", 6),
+])
+def test_downloadable_examples_import_and_skip_reimport(repo, filename, count):
+    path = EXAMPLE.with_name(filename)
+    result = importer.import_file(repo, path)
+    assert result.status == "imported" and result.created == count
+    assert importer.import_file(repo, path).status == "already_imported"
+
+
+@pytest.mark.parametrize("status", [[], {}, None])
+def test_rejects_non_string_status(repo, status):
+    assert_rejected(repo, doc(task("draft", status=status)), "draft", "status")
+
+
 def test_example_file_imports_with_shared_subtask_and_dependency(repo):
     result = importer.import_file(repo, EXAMPLE)
     assert result.status == "imported" and result.created == 6
